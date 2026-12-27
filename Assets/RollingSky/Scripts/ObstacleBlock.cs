@@ -2,7 +2,10 @@ using UnityEngine;
 
 namespace RollingSky
 {
-    /// <summary>Engel bloğu. Görsel/çarpışma TrackGenerator tarafından kurulur; bu sınıf hareketi yönetir.</summary>
+    /// <summary>
+    /// Engel bloğu. Hareket, engelin kendi yanal ekseninde (dünya uzayı) salınım yapar;
+    /// böylece virajlı segmentlerde de doğru yönde hareket eder.
+    /// </summary>
     public class ObstacleBlock : MonoBehaviour
     {
         public string Kind = "block";
@@ -10,12 +13,13 @@ namespace RollingSky
         public float MoveAmplitude;
         public float MoveSpeed = 1.4f;
 
-        float _baseX;
+        Vector3 _basePos;
+        Vector3 _moveDir = Vector3.right;
         float _time;
 
         void Start()
         {
-            _baseX = transform.localPosition.x;
+            CaptureBase();
         }
 
         public void Configure(string kind, Vector3 size, float amplitude, float speed)
@@ -24,16 +28,20 @@ namespace RollingSky
             BoxSize = size;
             MoveAmplitude = amplitude;
             MoveSpeed = speed;
-            _baseX = transform.localPosition.x;
+            CaptureBase();
+        }
+
+        void CaptureBase()
+        {
+            _basePos = transform.position;
+            _moveDir = transform.right;
         }
 
         void Update()
         {
             if (MoveAmplitude <= 0.001f) return;
             _time += Time.deltaTime;
-            var p = transform.localPosition;
-            p.x = _baseX + Mathf.Sin(_time * MoveSpeed) * MoveAmplitude;
-            transform.localPosition = p;
+            transform.position = _basePos + _moveDir * (Mathf.Sin(_time * MoveSpeed) * MoveAmplitude);
         }
     }
 }

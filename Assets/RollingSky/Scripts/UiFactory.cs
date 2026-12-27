@@ -7,14 +7,69 @@ namespace RollingSky
     /// <summary>uGUI kontrollerini kodla üreten ortak fabrika (Godot sürümündeki UiFactory karşılığı).</summary>
     public static class UiFactory
     {
-        public static readonly Color ColCyan = new Color(0f, 0.9f, 1f);
-        public static readonly Color ColMagenta = new Color(1f, 0f, 0.55f);
-        public static readonly Color ColYellow = new Color(1f, 0.85f, 0.25f);
-        public static readonly Color ColText = new Color(0.95f, 0.97f, 1f);
-        public static readonly Color ColMuted = new Color(0.62f, 0.68f, 0.85f);
-        public static readonly Color ColPanel = new Color(0.08f, 0.10f, 0.22f, 0.95f);
-        public static readonly Color ColDim = new Color(0.02f, 0.03f, 0.08f, 0.78f);
-        public static readonly Color ColDarkText = new Color(0.04f, 0.05f, 0.10f);
+        // Referans görsel teması (koyu lacivert/mor degrade zemin, pembe/mor/yeşil/turuncu düğmeler)
+        public static readonly Color ColCyan = new Color(0.16f, 0.85f, 0.55f);      // OYNA yeşili
+        public static readonly Color ColMagenta = new Color(0.98f, 0.28f, 0.45f);      // ZOR pembesi
+        public static readonly Color ColYellow = new Color(0.97f, 0.62f, 0.10f);       // ÇIKIŞ turuncusu
+        public static readonly Color ColText = new Color(1f, 0.98f, 0.96f);
+        public static readonly Color ColMuted = new Color(0.62f, 0.68f, 0.90f);
+        public static readonly Color ColPanel = new Color(0.12f, 0.10f, 0.28f, 0.96f);
+        public static readonly Color ColPanelInner = new Color(0.10f, 0.09f, 0.24f, 0.98f);
+        public static readonly Color ColDim = new Color(0.03f, 0.04f, 0.12f, 0.80f);
+        public static readonly Color ColDarkText = new Color(1f, 1f, 1f);
+        public static readonly Color ColBorder = new Color(0f, 0.85f, 1f, 0.85f);
+        public static readonly Color ColTeal = new Color(0.25f, 0.85f, 0.75f);
+        public static readonly Color ColPurple = new Color(0.48f, 0.38f, 0.98f);
+        public static readonly Color ColPinkSecondary = new Color(0.98f, 0.45f, 0.62f);
+        public static readonly Color ColLogo = new Color(1f, 1f, 1f);
+        public static readonly Color ColSubtitle = new Color(0.30f, 0.95f, 0.85f);
+        public static readonly Color ColGold = new Color(1f, 0.80f, 0.35f);
+        public static readonly Color ColInputBg = new Color(0.02f, 0.02f, 0.08f, 1f);
+
+        static Sprite _roundedSprite;
+        public static Sprite RoundedSprite
+        {
+            get
+            {
+                if (_roundedSprite != null) return _roundedSprite;
+                const int S = 24;
+                var tex = new Texture2D(S, S, TextureFormat.RGBA32, false);
+                tex.wrapMode = TextureWrapMode.Clamp;
+                for (int y = 0; y < S; y++)
+                {
+                    for (int x = 0; x < S; x++)
+                    {
+                        float dx = Mathf.Min(x, S - 1 - x);
+                        float dy = Mathf.Min(y, S - 1 - y);
+                        float d = Mathf.Min(dx, dy);
+                        tex.SetPixel(x, y, d >= 8f ? Color.white : new Color(1f, 1f, 1f, Mathf.Clamp01(d / 8f)));
+                    }
+                }
+                tex.Apply(false, true);
+                _roundedSprite = Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f, 0,
+                    SpriteMeshType.FullRect, new Vector4(8f, 8f, 8f, 8f));
+                _roundedSprite.name = "UiRounded";
+                return _roundedSprite;
+            }
+        }
+
+        /// <summary>Dikey degradeli kart/zemin sprite'ı (üst renk → alt renk).</summary>
+        public static Sprite MakeGradientSprite(Color top, Color bottom)
+        {
+            const int W = 8, H = 64;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            for (int y = 0; y < H; y++)
+            {
+                float t = (float)y / (H - 1f);
+                var c = Color.Lerp(bottom, top, t);
+                for (int x = 0; x < W; x++) tex.SetPixel(x, y, c);
+            }
+            tex.Apply(false, true);
+            var sp = Sprite.Create(tex, new Rect(0, 0, W, H), new Vector2(0.5f, 0.5f), 100f);
+            sp.name = "UiGradient";
+            return sp;
+        }
 
         static Font _font;
         public static Font UiFont
@@ -86,15 +141,18 @@ namespace RollingSky
             var go = CreateGO(name, parent);
             var img = go.AddComponent<Image>();
             img.color = color;
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
             return img;
         }
 
         public static Text CreateText(Transform parent, string name, string text, int size, Color color,
-            TextAnchor alignment = TextAnchor.MiddleCenter)
+            TextAnchor alignment = TextAnchor.MiddleCenter, bool bold = false)
         {
             var go = CreateGO(name, parent);
             var t = go.AddComponent<Text>();
             t.font = UiFont;
+            if (bold) t.fontStyle = FontStyle.Bold;
             t.fontSize = size;
             t.color = color;
             t.text = text;
@@ -109,6 +167,8 @@ namespace RollingSky
         {
             var go = CreateGO(name, parent);
             var img = go.AddComponent<Image>();
+            img.sprite = RoundedSprite;
+            img.type = Image.Type.Sliced;
             img.color = bgColor;
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
@@ -120,7 +180,7 @@ namespace RollingSky
             btn.colors = colors;
             if (onClick != null) btn.onClick.AddListener(() => onClick());
 
-            var label = CreateText(go.transform, "Text", text, fontSize, ColDarkText);
+            var label = CreateText(go.transform, "Text", text, fontSize, TextColorOn(bgColor));
             SetFull(Rect(label.gameObject));
             return btn;
         }
@@ -255,11 +315,20 @@ namespace RollingSky
             return row;
         }
 
+        /// <summary>İstenen renkteken düğme, açık/soluk renklerde koyu yazı (okunabilirlik).</summary>
+        public static Color TextColorOn(Color bg)
+        {
+            float lum = 0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b;
+            return lum > 0.62f ? new Color(0.05f, 0.06f, 0.14f) : Color.white;
+        }
+
         public static InputField CreateInputField(Transform parent, string placeholder, string initial)
         {
             var go = CreateGO("NameField", parent);
             var bg = go.AddComponent<Image>();
-            bg.color = new Color(0.05f, 0.06f, 0.12f, 1f);
+            bg.sprite = RoundedSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = ColInputBg;
             var field = go.AddComponent<InputField>();
             field.lineType = InputField.LineType.SingleLine;
             field.characterLimit = 16;

@@ -25,6 +25,9 @@ namespace RollingSky
         public event Action JumpPressed;
         public event Action SplashSkipPressed;
         public event Action<int> DifficultyChanged;
+        public event Action<int> BallSkinChanged;
+        /// <summary>Üniversitede çıkış isteği (editörde Application.Quit etkisiz olduğundan onay paneli açılır).</summary>
+        public event Action ExitRequested;
 
         GameObject _splashPanel;
         GameObject _mainMenuPanel;
@@ -63,6 +66,14 @@ namespace RollingSky
         GameObject _continueButtonGo;
 
         readonly Button[] _difficultyButtons = new Button[3];
+        Button _difficultyButton;
+        GameObject _difficultyPanel;
+        readonly Button[] _skinButtons = new Button[4];
+        Button _skinButton;
+        GameObject _skinPanel;
+        GameObject _quitPanel;
+        Text _skinLabel;
+        static readonly string[] DiffNames = { "KOLAY", "NORMAL", "ZOR" };
         static readonly Color[] DiffColors =
         {
             new Color(0.2f, 1f, 0.75f),
@@ -111,6 +122,9 @@ namespace RollingSky
             BuildPause(root);
             BuildGameOver(root);
             BuildSettings(root);
+            BuildDifficultyPanel(root);
+            BuildSkinPanel(root);
+            BuildQuitPanel(root);
 
             GameManager.ScoreChanged += OnScoreChanged;
             GameManager.CoinsChanged += OnCoinsChanged;
@@ -122,6 +136,9 @@ namespace RollingSky
             _pausePanel.SetActive(false);
             _gameOverPanel.SetActive(false);
             _settingsPanel.SetActive(false);
+            _difficultyPanel.SetActive(false);
+            _skinPanel.SetActive(false);
+            _quitPanel.SetActive(false);
             _hudRoot.SetActive(false);
             RefreshRecords();
             OnScoreChanged(GameManager.Score);
@@ -159,7 +176,7 @@ namespace RollingSky
         {
             var go = UiFactory.CreateGO("Card", parent);
             var img = go.AddComponent<Image>();
-            img.color = color;
+            img.sprite = UiFactory.MakeGradientSprite(color, color * 0.72f);
             var rt = UiFactory.Rect(go);
             rt.anchorMin = new Vector2(0.5f, 0.5f);
             rt.anchorMax = new Vector2(0.5f, 0.5f);
@@ -225,13 +242,13 @@ namespace RollingSky
             UiFactory.SetRect(UiFactory.Rect(_progressLabel.gameObject),
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(16f, -92f), new Vector2(-16f, -68f));
 
-            // Pause düğmesi
+            // Pause düğmesi (sağ üst, görünür)
             var pauseBtn = UiFactory.CreateButton(_hudRoot.transform, "PauseButton", "II",
-                new Color(0.05f, 0.1f, 0.24f, 0.85f), () => { PlayClick(); PausePressed?.Invoke(); }, 22);
+                new Color(0.08f, 0.10f, 0.22f, 0.92f), () => { PlayClick(); PausePressed?.Invoke(); }, 22);
             var pauseLabel = pauseBtn.transform.Find("Text").GetComponent<Text>();
             pauseLabel.color = UiFactory.ColCyan;
             UiFactory.SetRect(UiFactory.Rect(pauseBtn.gameObject),
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-72f, -154f), new Vector2(-16f, -98f));
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-72f, -100f), new Vector2(-16f, -48f));
 
             // Geri bildirim yazısı (+50 ELMAS!)
             _feedbackLabel = UiFactory.CreateText(_hudRoot.transform, "Feedback", "+50 ELMAS!", 36, UiFactory.ColCyan);
@@ -282,48 +299,45 @@ namespace RollingSky
 
         void BuildMainMenu(Transform root)
         {
-            _mainMenuPanel = MakeFullPanel(root, "MainMenuPanel", new Color(0.05f, 0.07f, 0.17f, 1f));
-            var card = MakeCard(_mainMenuPanel.transform, 680f, 620f, UiFactory.ColPanel);
+            _mainMenuPanel = MakeFullPanel(root, "MainMenuPanel", new Color(0.10f, 0.07f, 0.26f, 1f));
+            var grad = _mainMenuPanel.GetComponent<Image>();
+            grad.sprite = UiFactory.MakeGradientSprite(new Color(0.22f, 0.12f, 0.42f, 1f), new Color(0.03f, 0.08f, 0.20f, 1f));
+            grad.type = Image.Type.Simple;
+            // Çift başlık kaldırıldı: logo ve alt yazılar yalnızca kartın üstünde, tek set
+            var card = MakeCard(_mainMenuPanel.transform, 680f, 620f, UiFactory.ColPanelInner);
             float y = 24f;
-            var title = UiFactory.CreateText(card.transform, "Logo", "ROLLING SKY", 56, UiFactory.ColCyan);
-            y = UiFactory.PlaceStretch(UiFactory.Rect(title.gameObject), y, 72f, 8f) + 6f;
-            var sub = UiFactory.CreateText(card.transform, "Subtitle", "Engellerden kaç, elmasları topla, 1000 m'de ZAFER'e ulaş!", 19, UiFactory.ColMagenta);
+            var title = UiFactory.CreateText(card.transform, "Logo", "ROLLING SKY", 64, UiFactory.ColLogo, TextAnchor.MiddleCenter, true);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(title.gameObject), y, 80f, 8f) + 8f;
+            var sub = UiFactory.CreateText(card.transform, "Subtitle", "Engellerden kaç, elmasları topla, 1000 m'de ZAFERE ulaş!", 19, UiFactory.ColSubtitle);
             y = UiFactory.PlaceStretch(UiFactory.Rect(sub.gameObject), y, 28f, 8f) + 8f;
-            _mainRecordLabel = UiFactory.CreateText(card.transform, "Record", "EN İYİ SKOR: 0", 17, UiFactory.ColYellow);
-            y = UiFactory.PlaceStretch(UiFactory.Rect(_mainRecordLabel.gameObject), y, 26f, 8f) + 10f;
+            _mainRecordLabel = UiFactory.CreateText(card.transform, "Record", "EN İYİ SKOR: 0", 19, UiFactory.ColGold);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(_mainRecordLabel.gameObject), y, 28f, 8f) + 12f;
             var nameLabel = UiFactory.CreateText(card.transform, "NameLabel", "Oyuncu Adı", 16, UiFactory.ColMuted);
             y = UiFactory.PlaceStretch(UiFactory.Rect(nameLabel.gameObject), y, 22f, 8f) + 4f;
             _nameField = UiFactory.CreateInputField(card.transform, "Adını yaz", RollingSkySave.PlayerName);
             y = UiFactory.PlaceCenter(UiFactory.Rect(_nameField.gameObject), y, 44f, 320f) + 14f;
             _nameField.onEndEdit.AddListener(v => { if (!string.IsNullOrWhiteSpace(v)) { PlayClick(); PlayPressed?.Invoke(); } });
 
-            var diffLabel = UiFactory.CreateText(card.transform, "DifficultyLabel", "Zorluk", 16, UiFactory.ColMuted);
-            y = UiFactory.PlaceStretch(UiFactory.Rect(diffLabel.gameObject), y, 22f, 8f) + 4f;
-            var diffRow = UiFactory.CreateGO("DifficultyRow", card.transform);
-            y = UiFactory.PlaceStretch(UiFactory.Rect(diffRow), y, 54f, 24f) + 14f;
-            var diffHlg = diffRow.AddComponent<HorizontalLayoutGroup>();
-            diffHlg.spacing = 12f;
-            diffHlg.childAlignment = TextAnchor.MiddleCenter;
-            diffHlg.childControlWidth = true;
-            diffHlg.childControlHeight = true;
-            string[] diffNames = { "KOLAY", "NORMAL", "ZOR" };
-            for (int i = 0; i < 3; i++)
-            {
-                int idx = i;
-                var b = UiFactory.CreateButton(diffRow.transform, "Diff" + idx, diffNames[idx], DiffColors[idx],
-                    () => { PlayClick(); SetDifficulty(idx); }, 19);
-                var le = b.gameObject.AddComponent<LayoutElement>();
-                le.preferredWidth = 150f;
-                le.preferredHeight = 54f;
-                _difficultyButtons[idx] = b;
-            }
+            // Zorluk: tek düğme, basılınca seçim paneli açılır (pembe vurgu)
+            _difficultyButton = UiFactory.CreateButton(card.transform, "DifficultyButton",
+                "ZORLUK: " + DiffNames[RollingSkySettings.Difficulty], UiFactory.ColMagenta,
+                () => { PlayClick(); RefreshDifficultyButtons(); _difficultyPanel.SetActive(true); }, 20);
+            y = UiFactory.PlaceCenter(UiFactory.Rect(_difficultyButton.gameObject), y, 54f, 300f) + 12f;
+
+            // Top kaplaması: zorluk gibi tek düğme, basılınca seçim paneli açılır (mor)
+            _skinButton = UiFactory.CreateButton(card.transform, "SkinButton",
+                "TOP: " + PlayerBall.SkinName(RollingSkySettings.BallSkin), UiFactory.ColPurple,
+                () => { PlayClick(); RefreshSkinButtons(); _skinPanel.SetActive(true); }, 20);
+            y = UiFactory.PlaceCenter(UiFactory.Rect(_skinButton.gameObject), y, 54f, 300f) + 12f;
+            _skinLabel = _skinButton.transform.Find("Text") != null ? _skinButton.transform.Find("Text").GetComponent<Text>() : null;
+            RefreshSkinLabel();
             RefreshDifficultyButtons();
 
             var playBtn = UiFactory.CreateButton(card.transform, "PlayButton", "OYNA", UiFactory.ColCyan, () => { PlayClick(); PlayPressed?.Invoke(); });
             y = UiFactory.PlaceCenter(UiFactory.Rect(playBtn.gameObject), y, 54f, 300f) + 12f;
-            var settingsBtn = UiFactory.CreateButton(card.transform, "SettingsButton", "Ayarlar", UiFactory.ColMagenta, () => { PlayClick(); OpenSettings(); });
+            var settingsBtn = UiFactory.CreateButton(card.transform, "SettingsButton", "Ayarlar", UiFactory.ColPurple, () => { PlayClick(); OpenSettings(); });
             y = UiFactory.PlaceCenter(UiFactory.Rect(settingsBtn.gameObject), y, 54f, 300f) + 12f;
-            var quitBtn = UiFactory.CreateButton(card.transform, "QuitButton", "Çıkış", UiFactory.ColYellow, () => { PlayClick(); Application.Quit(); });
+            var quitBtn = UiFactory.CreateButton(card.transform, "QuitButton", "Çıkış", UiFactory.ColYellow, () => { PlayClick(); _quitPanel.SetActive(true); });
             y = UiFactory.PlaceCenter(UiFactory.Rect(quitBtn.gameObject), y, 54f, 300f) + 14f;
 
             var help = UiFactory.CreateText(card.transform, "Help", "A/D: şerit • SPACE/W: zıpla • ESC: duraklat • Sürükle", 14, UiFactory.ColMuted);
@@ -373,6 +387,63 @@ namespace RollingSky
             y = UiFactory.PlaceCenter(UiFactory.Rect(cont.gameObject), y, 54f, 320f) + 12f;
             var menu = UiFactory.CreateButton(card.transform, "MenuButton", "Ana Menü", UiFactory.ColYellow, () => { PlayClick(); MenuPressed?.Invoke(); });
             UiFactory.PlaceCenter(UiFactory.Rect(menu.gameObject), y, 54f, 320f);
+        }
+
+        void BuildDifficultyPanel(Transform root)
+        {
+            _difficultyPanel = MakeFullPanel(root, "DifficultyPanel", new Color(0.02f, 0.03f, 0.08f, 0.72f));
+            var card = MakeCard(_difficultyPanel.transform, 460f, 380f, UiFactory.ColPanelInner);
+            float y = 22f;
+            var title = UiFactory.CreateText(card.transform, "Title", "ZORLUK SEÇ", 32, UiFactory.ColCyan);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(title.gameObject), y, 44f, 8f) + 14f;
+            for (int i = 0; i < 3; i++)
+            {
+                int idx = i;
+                var b = UiFactory.CreateButton(card.transform, "Diff" + idx, DiffNames[idx], DiffColors[idx],
+                    () => { PlayClick(); SetDifficulty(idx); }, 22);
+                y = UiFactory.PlaceCenter(UiFactory.Rect(b.gameObject), y, 54f, 300f) + 12f;
+                _difficultyButtons[idx] = b;
+            }
+            var close = UiFactory.CreateButton(card.transform, "CloseButton", "Kapat", UiFactory.ColMagenta,
+                () => { PlayClick(); _difficultyPanel.SetActive(false); });
+            UiFactory.PlaceCenter(UiFactory.Rect(close.gameObject), y, 54f, 300f);
+        }
+
+        void BuildSkinPanel(Transform root)
+        {
+            _skinPanel = MakeFullPanel(root, "SkinPanel", new Color(0.02f, 0.03f, 0.08f, 0.72f));
+            var card = MakeCard(_skinPanel.transform, 460f, 460f, UiFactory.ColPanelInner);
+            float y = 22f;
+            var title = UiFactory.CreateText(card.transform, "Title", "TOP SEÇ", 32, UiFactory.ColCyan);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(title.gameObject), y, 44f, 8f) + 14f;
+            for (int i = 0; i < PlayerBall.SkinCount; i++)
+            {
+                int idx = i;
+                var b = UiFactory.CreateButton(card.transform, "Skin" + idx, PlayerBall.SkinName(idx), DiffColors[idx % DiffColors.Length],
+                    () => { PlayClick(); SetSkin(idx); }, 22);
+                y = UiFactory.PlaceCenter(UiFactory.Rect(b.gameObject), y, 54f, 300f) + 12f;
+                _skinButtons[idx] = b;
+            }
+            var close = UiFactory.CreateButton(card.transform, "CloseButton", "Kapat", UiFactory.ColMagenta,
+                () => { PlayClick(); _skinPanel.SetActive(false); });
+            UiFactory.PlaceCenter(UiFactory.Rect(close.gameObject), y, 54f, 300f);
+        }
+
+        void BuildQuitPanel(Transform root)
+        {
+            _quitPanel = MakeFullPanel(root, "QuitPanel", new Color(0.02f, 0.03f, 0.08f, 0.72f));
+            var card = MakeCard(_quitPanel.transform, 480f, 300f, UiFactory.ColPanelInner);
+            float y = 24f;
+            var title = UiFactory.CreateText(card.transform, "Title", "ÇIKIŞ?", 34, UiFactory.ColCyan);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(title.gameObject), y, 48f, 8f) + 10f;
+            var msg = UiFactory.CreateText(card.transform, "Msg", "Oyundan çıkmak istiyor musunuz?", 19, UiFactory.ColText);
+            y = UiFactory.PlaceStretch(UiFactory.Rect(msg.gameObject), y, 28f, 8f) + 16f;
+            var yes = UiFactory.CreateButton(card.transform, "YesButton", "Evet, Çık", UiFactory.ColYellow,
+                () => { PlayClick(); ExitRequested?.Invoke(); });
+            y = UiFactory.PlaceCenter(UiFactory.Rect(yes.gameObject), y, 54f, 300f) + 12f;
+            var no = UiFactory.CreateButton(card.transform, "NoButton", "Vazgeç", UiFactory.ColCyan,
+                () => { PlayClick(); _quitPanel.SetActive(false); });
+            UiFactory.PlaceCenter(UiFactory.Rect(no.gameObject), y, 54f, 300f);
         }
 
         void BuildSettings(Transform root)
@@ -426,6 +497,9 @@ namespace RollingSky
             _pausePanel.SetActive(false);
             _gameOverPanel.SetActive(false);
             _settingsPanel.SetActive(false);
+            _difficultyPanel.SetActive(false);
+            _skinPanel.SetActive(false);
+            _quitPanel.SetActive(false);
         }
 
         public void ShowSplash()
@@ -445,6 +519,7 @@ namespace RollingSky
             if (_nameField != null) _nameField.text = RollingSkySave.PlayerName;
             RefreshRecords();
             RefreshDifficultyButtons();
+            RefreshSkinButtons();
         }
 
         public void ShowPause(bool show)
@@ -483,16 +558,51 @@ namespace RollingSky
             get { return _nameField != null ? _nameField.text : ""; }
         }
 
+        void SetSkin(int idx)
+        {
+            RollingSkySettings.SetBallSkin(idx);
+            RefreshSkinButtons();
+            BallSkinChanged?.Invoke(idx);
+            if (_skinPanel != null) _skinPanel.SetActive(false);
+        }
+
+        void RefreshSkinLabel()
+        {
+            if (_skinLabel != null) _skinLabel.text = "TOP: " + PlayerBall.SkinName(RollingSkySettings.BallSkin);
+        }
+
+        void RefreshSkinButtons()
+        {
+            int cur = RollingSkySettings.BallSkin;
+            RefreshSkinLabel();
+            for (int i = 0; i < _skinButtons.Length; i++)
+            {
+                var b = _skinButtons[i];
+                if (b == null) continue;
+                bool selected = i == cur;
+                var img = b.targetGraphic as Image;
+                if (img != null) img.color = selected ? DiffColors[i % DiffColors.Length] : new Color(0.09f, 0.11f, 0.22f, 0.95f);
+                var lbl = b.transform.Find("Text") != null ? b.transform.Find("Text").GetComponent<Text>() : null;
+                if (lbl != null) lbl.color = selected ? UiFactory.ColDarkText : UiFactory.ColCyan;
+            }
+        }
+
         void SetDifficulty(int d)
         {
             RollingSkySettings.SetDifficulty(d);
             RefreshDifficultyButtons();
             DifficultyChanged?.Invoke(d);
+            if (_difficultyPanel != null) _difficultyPanel.SetActive(false);
         }
 
         void RefreshDifficultyButtons()
         {
             int cur = RollingSkySettings.Difficulty;
+            if (_difficultyButton != null)
+            {
+                var mainLbl = _difficultyButton.transform.Find("Text") != null ? _difficultyButton.transform.Find("Text").GetComponent<Text>() : null;
+                if (mainLbl != null) mainLbl.text = "ZORLUK: " + DiffNames[cur];
+            }
             for (int i = 0; i < _difficultyButtons.Length; i++)
             {
                 var b = _difficultyButtons[i];

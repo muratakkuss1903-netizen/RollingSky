@@ -19,12 +19,10 @@ namespace RollingSky
         static readonly float[] LanesX = { 2.2f, 0f, -2.2f };
         public const int FinishIndex = 50; // 50 × 20 m = 1000 m ZAFER
 
-        class PathSeg { public Vector3 Start; public float HeadingDeg; }
+        class PathSeg { public Vector3 Start; }
         readonly Dictionary<int, PathSeg> _pathSegs = new Dictionary<int, PathSeg>();
-        Vector3 _pathEnd = Vector3.zero;
-        float _pathHeadingDeg;
-        int _turnRemaining;
-        float _turnDelta;
+        Vector3 _nextSegStart = Vector3.zero;
+        float _spawnBaseDist;
         int _difficulty = 1;
         PlayerBall _playerBall;
 
@@ -115,7 +113,10 @@ namespace RollingSky
             }
 
             _movingMat = PlayerBall.MakeEmissiveMaterial(new Color(1f, 0.45f, 0.05f), 0.35f);
-            _gemMat = PlayerBall.MakeEmissiveMaterial(new Color(0.15f, 0.95f, 1f), 1.6f);
+            _gemMat = PlayerBall.MakeLitMaterial(new Color(0.65f, 0.9f, 1f), 0.85f, 0.2f);
+            _gemMat.EnableKeyword("_EMISSION");
+            _gemMat.SetColor("_EmissionColor", new Color(0.15f, 0.8f, 0.95f, 1f));
+            if (_gemMat.HasProperty("_Cull")) _gemMat.SetInt("_Cull", 0);
             _coreMat = PlayerBall.MakeEmissiveMaterial(new Color(0.85f, 1f, 1f), 2f);
             _goldMat = PlayerBall.MakeEmissiveMaterial(new Color(1f, 0.85f, 0.2f), 1.8f);
             _cyanGateMat = PlayerBall.MakeEmissiveMaterial(new Color(0f, 0.9f, 1f), 1.6f);
@@ -136,10 +137,7 @@ namespace RollingSky
             }
             _segments.Clear();
             _pathSegs.Clear();
-            _pathEnd = Vector3.zero;
-            _pathHeadingDeg = 0f;
-            _turnRemaining = 0;
-            _turnDelta = 0f;
+            _nextSegStart = Vector3.zero;
             _nextIndex = 0;
             _currentBiome = -1;
             EnsureSegments();
@@ -157,37 +155,72 @@ namespace RollingSky
             return new Vector3(Mathf.Sin(r), 0f, -Mathf.Cos(r));
         }
 
+        /// <summary>Mesafeye göre yol yön açısı (derece). Sürekli eğrilik: sinüzoidal oval virajlar.</summary>
+        public static float HeadingDegAt(float s)
+        {
+            return 28f * Mathf.Sin(2f * Mathf.PI * s / 220f);
+        }
+
+        /// <summary>Ekran-sağ vektörü (yön açısından).</summary>
+        public static Vector3 RightFromDeg(float deg)
+        {
+            float r = deg * Mathf.Deg2Rad;
+            return new Vector3(-Mathf.Cos(r), 0f, -Mathf.Sin(r));
+        }
+
+        static Vector3 IntegrateFrom(Vector3 start, float fromDist, float toDist)
+        {
+            Vector3 p = start;
+            float d = fromDist;
+            while (d < toDist - 0.001f)
+            {
+                float step = Mathf.Min(1f, toDist - d);
+                p += ForwardFromDeg(HeadingDegAt(d + step * 0.5f)) * step;
+                d += step;
+            }
+            return p;
+        }
+
         /// <summary>Yay mesafesinde (metre) pist merkez noktasını ve yön açısını verir.</summary>
         public void GetPathFrame(float distance, out Vector3 point, out float headingDeg)
         {
+            headingDeg = HeadingDegAt(distance);
             int idx = Mathf.Max(Mathf.FloorToInt(distance / SegmentLength), 0);
-            if (_pathSegs.TryGetValue(idx, out PathSeg seg))
+            int fromIdx = idx;
+            while (fromIdx > 0 && !_pathSegs.ContainsKey(fromIdx)) fromIdx--;
+            if (_pathSegs.TryGetValue(fromIdx, out PathSeg seg))
             {
-                point = seg.Start + ForwardFromDeg(seg.HeadingDeg) * (distance - idx * SegmentLength);
-                headingDeg = seg.HeadingDeg;
+                point = IntegrateFrom(seg.Start, fromIdx * SegmentLength, distance);
             }
             else
             {
                 point = _player != null ? _player.position : Vector3.zero;
-                headingDeg = _pathHeadingDeg;
             }
         }
 
-        void AdvanceHeading(int spawnedIdx, System.Random rng)
+        /// <summary>
+        /// Topun konumunu piste izdüşürür: yay mesafesi, merkez noktası, yön açısı ve yanal kaymayı verir.
+        /// Böylece virajlarda "kayma" oluşmaz; kontrol gerçek pist konumuna göre yapılır.
+        /// </summary>
+        public void ProjectOnPath(Vector3 pos, float hintDist, out Vector3 point, out float headingDeg, out float lateral, out float dist)
         {
-            // Her ~180 m'de bir düzenli viraj (rastgeleliğe kalmadan garantili)
-            if (_turnRemaining <= 0 && spawnedIdx >= 8 && spawnedIdx % 9 == 0)
+            float best = Mathf.Max(0f, hintDist);
+            float bestSq = float.MaxValue;
+            Vector3 bestP = pos;
+            float start = Mathf.Max(0f, hintDist - 6f);
+            float end = hintDist + 6f;
+            for (float d = start; d <= end + 0.001f; d += 0.5f)
             {
-                _turnDelta = rng.NextDouble() < 0.5 ? -8f : 8f;
-                if (_pathHeadingDeg + _turnDelta * 4f > 50f || _pathHeadingDeg + _turnDelta * 4f < -50f)
-                    _turnDelta = -_turnDelta;
-                _turnRemaining = 4;
+                GetPathFrame(d, out Vector3 p, out float h);
+                float dx = pos.x - p.x;
+                float dz = pos.z - p.z;
+                float sq = dx * dx + dz * dz;
+                if (sq < bestSq) { bestSq = sq; best = d; bestP = p; }
             }
-            if (_turnRemaining > 0)
-            {
-                _pathHeadingDeg = Mathf.Clamp(_pathHeadingDeg + _turnDelta, -50f, 50f);
-                _turnRemaining--;
-            }
+            dist = best;
+            point = bestP;
+            headingDeg = HeadingDegAt(best);
+            lateral = Vector3.Dot(pos - point, RightFromDeg(headingDeg));
         }
 
         int PlayerSegmentIndex()
@@ -249,51 +282,46 @@ namespace RollingSky
             return go;
         }
 
-        void MakeFloor(Transform parent, int idx, float length, float zCenter)
+        /// <summary>Yay mesafesinde, pist yerel X konumunda ve yükseklikte kutu oluşturur (segment kökü dönmesizdir).</summary>
+        GameObject MakeBoxAtDist(GameObject parent, string name, Vector3 size, float distAbs, float localX, float y, Material mat, bool withCollider)
         {
-            if (length <= 0.05f) return;
-            int biome = (idx / 5) % FloorTints.Length;
-            MakeBox(parent, "Floor", new Vector3(TrackWidth, 1f, length),
-                new Vector3(0f, -0.5f, zCenter), _floorMats[biome], true);
+            GetPathFrame(distAbs, out Vector3 center, out float heading);
+            Vector3 worldPos = center - RightFromDeg(heading) * localX + Vector3.up * y;
+            var go = MakeBox(parent.transform, name, size, worldPos - parent.transform.position, mat, withCollider);
+            go.transform.localRotation = Quaternion.Euler(0f, -heading, 0f);
+            return go;
         }
 
-        void ApplyFloor(GameObject root, int idx, float length)
+        void ApplyFloor(GameObject root, int idx, float gapLen)
         {
-            MakeFloor(root.transform, idx, length, -length * 0.5f);
             int biome = (idx / 5) % Accents.Length;
             var accent = _accentMats[biome];
-            foreach (float sx in new[] { -1f, 1f })
-            {
-                MakeBox(root.transform, "Rail", new Vector3(0.22f, 0.22f, length),
-                    new Vector3(sx * (TrackWidth * 0.5f + 0.12f), 0.16f, -length * 0.5f), accent, false);
-            }
-            MakeBox(root.transform, "Support", new Vector3(1.6f, 7f, length * 0.9f),
-                new Vector3(0f, -4.6f, -length * 0.5f), _darkMat, false);
-        }
+            float baseDist = idx * SegmentLength;
+            float gapStart = baseDist + 8f;
+            float gapEnd = gapStart + gapLen;
 
-        void RebuildFloorWithGap(GameObject root, int idx, float gapLen)
-        {
-            var floors = new List<GameObject>();
-            for (int i = 0; i < root.transform.childCount; i++)
+            // 4 m'lik dilimler halinde bükümlü zemin (yumuşak viraj geometrisi)
+            for (int j = 0; j < 5; j++)
             {
-                var child = root.transform.GetChild(i);
-                if (child.name == "Floor") floors.Add(child.gameObject);
+                float dMid = baseDist + j * 4f + 2f;
+                if (gapLen > 0f && dMid > gapStart && dMid < gapEnd) continue;
+                MakeBoxAtDist(root, "Floor", new Vector3(TrackWidth, 1f, 4.05f), dMid, 0f, -0.5f, _floorMats[biome], true);
+                MakeBoxAtDist(root, "Rail", new Vector3(0.22f, 0.22f, 4.05f), dMid, TrackWidth * 0.5f + 0.12f, 0.16f, accent, false);
+                MakeBoxAtDist(root, "Rail", new Vector3(0.22f, 0.22f, 4.05f), dMid, -(TrackWidth * 0.5f + 0.12f), 0.16f, accent, false);
             }
-            foreach (var f in floors) Destroy(f);
-
-            float gapStart = -8f;
-            MakeFloor(root.transform, idx, Mathf.Abs(gapStart), gapStart * 0.5f);
-            float secondStart = Mathf.Abs(gapStart) + gapLen;
-            float secondLen = SegmentLength - secondStart;
-            MakeFloor(root.transform, idx, secondLen, -(secondStart + secondLen * 0.5f));
+            MakeBoxAtDist(root, "Support", new Vector3(1.6f, 7f, 18f), baseDist + 10f, 0f, -4.6f, _darkMat, false);
         }
 
         void AddObstacle(GameObject parent, string kind, Vector3 pos, Vector3 size, float amplitude = 0f, float speed = 1.4f)
         {
+            float dist = _spawnBaseDist - pos.z;
+            GetPathFrame(dist, out Vector3 center, out float heading);
+            Vector3 worldPos = center - RightFromDeg(heading) * pos.x;
             var root = new GameObject("Obstacle_" + kind);
             // Not: Özel tag kullanılmıyor; engel, üzerindeki ObstacleBlock bileşeniyle tanınır.
             root.transform.SetParent(parent.transform, false);
-            root.transform.localPosition = pos;
+            root.transform.localPosition = worldPos - parent.transform.position;
+            root.transform.localRotation = Quaternion.Euler(0f, -heading, 0f);
 
             var col = root.AddComponent<BoxCollider>();
             col.size = size;
@@ -310,31 +338,73 @@ namespace RollingSky
                 new Vector3(0f, size.y + 0.05f, 0f), stripMat, false);
         }
 
+        static Mesh _gemMesh;
+
+        /// <summary>Fasetli elmas modeli: üst tabla + taç + kuşak + alt sivri uç (6 köşeli, düz gölgeli).</summary>
+        static Mesh GemMesh()
+        {
+            if (_gemMesh != null) return _gemMesh;
+            var verts = new List<Vector3>();
+            void Tri(Vector3 a, Vector3 b, Vector3 c)
+            {
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (Vector3.Dot(n, (a + b + c) / 3f) < 0f) { var t = b; b = c; c = t; }
+                verts.Add(a); verts.Add(b); verts.Add(c);
+            }
+            const int seg = 6;
+            var topRing = new Vector3[seg];
+            var girdle = new Vector3[seg];
+            for (int i = 0; i < seg; i++)
+            {
+                float a = i * Mathf.PI * 2f / seg + Mathf.PI / 6f;
+                var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                topRing[i] = dir * 0.34f + Vector3.up * 0.42f;
+                girdle[i] = dir * 0.55f;
+            }
+            var topCenter = Vector3.up * 0.55f;
+            var bottom = Vector3.up * -0.62f;
+            for (int i = 0; i < seg; i++)
+            {
+                int j = (i + 1) % seg;
+                Tri(topCenter, topRing[j], topRing[i]);
+                Tri(topRing[i], girdle[i], girdle[j]);
+                Tri(topRing[i], girdle[j], topRing[j]);
+                Tri(girdle[i], bottom, girdle[j]);
+            }
+            var mesh = new Mesh();
+            mesh.name = "DiamondGem";
+            mesh.SetVertices(verts);
+            // Üçgen indeksi olmadan mesh çizilmez (vertex sayısı tek başına yetmez)
+            var indices = new int[verts.Count];
+            for (int i = 0; i < indices.Length; i++) indices[i] = i;
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            _gemMesh = mesh;
+            return mesh;
+        }
+
         void AddCoin(GameObject parent, Vector3 pos)
         {
+            float dist = _spawnBaseDist - pos.z;
+            GetPathFrame(dist, out Vector3 center, out float heading);
+            Vector3 worldPos = center - RightFromDeg(heading) * pos.x + Vector3.up * pos.y;
             var root = new GameObject("Coin");
             root.transform.SetParent(parent.transform, false);
-            root.transform.localPosition = pos;
+            root.transform.localPosition = worldPos - parent.transform.position;
+            root.transform.localRotation = Quaternion.Euler(0f, -heading, 0f);
             var col = root.AddComponent<SphereCollider>();
             col.isTrigger = true;
             col.radius = 0.6f;
 
             var spin = new GameObject("Spin");
             spin.transform.SetParent(root.transform, false);
-            var mesh = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            mesh.name = "Gem";
-            mesh.transform.SetParent(spin.transform, false);
-            mesh.transform.localScale = new Vector3(0.55f, 1f, 0.28f);
-            Destroy(mesh.GetComponent<Collider>());
-            mesh.GetComponent<MeshRenderer>().sharedMaterial = _gemMat;
-
-            var core = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            core.name = "Core";
-            core.transform.SetParent(mesh.transform, false);
-            core.transform.localScale = new Vector3(0.62f, 0.62f, 0.62f);
-            core.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
-            Destroy(core.GetComponent<Collider>());
-            core.GetComponent<MeshRenderer>().sharedMaterial = _coreMat;
+            var meshGo = new GameObject("Gem");
+            meshGo.transform.SetParent(spin.transform, false);
+            var mf = meshGo.AddComponent<MeshFilter>();
+            mf.sharedMesh = GemMesh();
+            var mr = meshGo.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = _gemMat;
 
             var coin = root.AddComponent<Coin>();
             coin.Spinner = spin.transform;
@@ -362,21 +432,25 @@ namespace RollingSky
 
         void SpawnSegment(int idx)
         {
+            float baseDist = idx * SegmentLength;
             var root = new GameObject("Segment_" + idx);
             root.transform.SetParent(transform, false);
-            root.transform.localPosition = _pathEnd;
-            root.transform.localRotation = Quaternion.Euler(0f, -_pathHeadingDeg, 0f);
+            root.transform.localPosition = _nextSegStart;
             _segments[idx] = root;
-            _pathSegs[idx] = new PathSeg { Start = _pathEnd, HeadingDeg = _pathHeadingDeg };
-            _pathEnd = _pathEnd + ForwardFromDeg(_pathHeadingDeg) * SegmentLength;
+            _pathSegs[idx] = new PathSeg { Start = _nextSegStart };
+            _nextSegStart = IntegrateFrom(_nextSegStart, baseDist, baseDist + SegmentLength);
+            _spawnBaseDist = baseDist;
 
             var rng = new System.Random(987654 + idx * 137);
-            ApplyFloor(root, idx, SegmentLength);
+            int pattern = idx < 3 ? -1 : (idx - 3) % 8;
+            float gapLen = (pattern == 2)
+                ? Mathf.Clamp(3.4f + idx * 0.015f, 3.4f, _difficulty == 2 ? 5.6f : 4.8f)
+                : 0f;
+            ApplyFloor(root, idx, gapLen);
             ApplyPattern(root, idx, rng);
 
             if (idx == 0) AddStartGate(root);
             if (idx == FinishIndex) AddFinishGate(root);
-            AdvanceHeading(idx, rng);
         }
 
         void ApplyPattern(GameObject root, int idx, System.Random rng)
@@ -398,9 +472,7 @@ namespace RollingSky
 
             // Viraj segmentlerinde duvar/çift blok deseni yok:
             // yön değiştirirken şerit değiştirmek zaten zor; engel tek blokla sınırlı kalır.
-            bool isTurnSegment = _pathSegs.TryGetValue(idx, out PathSeg curSeg) &&
-                                 _pathSegs.TryGetValue(idx - 1, out PathSeg prevSeg) &&
-                                 Mathf.Abs(curSeg.HeadingDeg - prevSeg.HeadingDeg) > 0.01f;
+            bool isTurnSegment = Mathf.Abs(HeadingDegAt(idx * SegmentLength + 10f)) > 3f;
             if (isTurnSegment && (pattern == 7 || pattern == 5)) pattern = 1;
 
             switch (pattern)
@@ -416,10 +488,8 @@ namespace RollingSky
                     AddCoinLine(root, LanesX[(lane + 1) % 3], -5f, 5);
                     break;
                 }
-                case 2: // boşluk
+                case 2: // boşluk (zemin dilimleri ApplyFloor'da atlanır)
                 {
-                    float gapLen = Mathf.Clamp(3.4f + idx * 0.015f, 3.4f, _difficulty == 2 ? 5.6f : 4.8f);
-                    RebuildFloorWithGap(root, idx, gapLen);
                     AddCoinArc(root, LanesX[1], -10f, 8f, 2f);
                     break;
                 }
@@ -475,20 +545,18 @@ namespace RollingSky
 
         void AddStartGate(GameObject root)
         {
-            foreach (float sx in new[] { -1f, 1f })
-                MakeBox(root.transform, "StartPillar", new Vector3(0.5f, 4.5f, 0.5f),
-                    new Vector3(sx * 3.9f, 2.25f, -2f), _cyanGateMat, false);
-            MakeBox(root.transform, "StartBeam", new Vector3(8.3f, 0.6f, 0.6f),
-                new Vector3(0f, 4.6f, -2f), _cyanGateMat, false);
+            float d = _spawnBaseDist + 2f;
+            MakeBoxAtDist(root, "StartPillar", new Vector3(0.5f, 4.5f, 0.5f), d, 3.9f, 2.25f, _cyanGateMat, false);
+            MakeBoxAtDist(root, "StartPillar", new Vector3(0.5f, 4.5f, 0.5f), d, -3.9f, 2.25f, _cyanGateMat, false);
+            MakeBoxAtDist(root, "StartBeam", new Vector3(8.3f, 0.6f, 0.6f), d, 0f, 4.6f, _cyanGateMat, false);
         }
 
         void AddFinishGate(GameObject root)
         {
-            foreach (float sx in new[] { -1f, 1f })
-                MakeBox(root.transform, "FinishPillar", new Vector3(0.6f, 5.5f, 0.6f),
-                    new Vector3(sx * 3.9f, 2.75f, -1f), _goldMat, false);
-            MakeBox(root.transform, "FinishBeam", new Vector3(8.4f, 0.8f, 0.8f),
-                new Vector3(0f, 5.6f, -1f), _goldMat, false);
+            float d = _spawnBaseDist + 1f;
+            MakeBoxAtDist(root, "FinishPillar", new Vector3(0.6f, 5.5f, 0.6f), d, 3.9f, 2.75f, _goldMat, false);
+            MakeBoxAtDist(root, "FinishPillar", new Vector3(0.6f, 5.5f, 0.6f), d, -3.9f, 2.75f, _goldMat, false);
+            MakeBoxAtDist(root, "FinishBeam", new Vector3(8.4f, 0.8f, 0.8f), d, 0f, 5.6f, _goldMat, false);
             AddCoinLine(root, 0f, 2f, 5, 1.3f);
         }
     }

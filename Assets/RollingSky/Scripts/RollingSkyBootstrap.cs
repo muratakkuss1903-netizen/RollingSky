@@ -50,6 +50,7 @@ namespace RollingSky
             EnsureUI();
             WireEvents();
             ApplyDifficulty();
+            if (_player != null) _player.SetSkin(RollingSkySettings.BallSkin);
 
             GameManager.ResetForRun();
             _prevDistance = 0f;
@@ -237,6 +238,8 @@ namespace RollingSky
             _ui.JumpPressed += () => _player.DoJump();
             _ui.SplashSkipPressed += OnSplashSkip;
             _ui.DifficultyChanged += OnDifficultyChanged;
+            _ui.BallSkinChanged += idx => { if (_player != null) _player.SetSkin(idx); };
+            _ui.ExitRequested += OnExitRequested;
         }
 
         void OnDestroy()
@@ -257,6 +260,19 @@ namespace RollingSky
         void OnSplashSkip()
         {
             if (_state == State.Splash) ShowMenuState();
+        }
+
+        /// <summary>
+        /// Çıkış isteği: Editörde Application.Quit() çalışmaz; bu yüzden panelden gelen istekte
+        /// gerçek oyunda Application.Quit(), editörde log yazılır (kullanıcı Play'i durdurur).
+        /// </summary>
+        void OnExitRequested()
+        {
+#if UNITY_EDITOR
+            Debug.LogWarning("[RollingSky] Çıkış istendi (editörde gerçek çıkış yok — Play'i durdurun).");
+#else
+            Application.Quit();
+#endif
         }
 
         void ShowMenuState()

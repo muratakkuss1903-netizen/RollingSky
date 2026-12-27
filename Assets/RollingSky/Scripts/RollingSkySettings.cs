@@ -12,6 +12,7 @@ namespace RollingSky
         const string K_SfxVolume = "rs_sfx_volume";
         const string K_MusicVolume = "rs_music_volume";
         const string K_Difficulty = "rs_difficulty";
+        const string K_BallSkin = "rs_ball_skin";
 
         public static event Action Changed;
 
@@ -22,6 +23,8 @@ namespace RollingSky
         public static float MusicVolume { get { return PlayerPrefs.GetFloat(K_MusicVolume, 0.7f); } }
         /// <summary>Zorluk: 0=Kolay, 1=Normal (varsayılan), 2=Zor.</summary>
         public static int Difficulty { get { return Mathf.Clamp(PlayerPrefs.GetInt(K_Difficulty, 1), 0, 2); } }
+        /// <summary>Top kaplaması (skin) indeksi.</summary>
+        public static int BallSkin { get { return Mathf.Clamp(PlayerPrefs.GetInt(K_BallSkin, 0), 0, 3); } }
 
         static void Save() { PlayerPrefs.Save(); Changed?.Invoke(); }
 
@@ -31,6 +34,7 @@ namespace RollingSky
         public static void SetSfxVolume(float v) { PlayerPrefs.SetFloat(K_SfxVolume, Mathf.Clamp01(v)); Save(); }
         public static void SetMusicVolume(float v) { PlayerPrefs.SetFloat(K_MusicVolume, Mathf.Clamp01(v)); Save(); }
         public static void SetDifficulty(int v) { PlayerPrefs.SetInt(K_Difficulty, Mathf.Clamp(v, 0, 2)); Save(); }
+        public static void SetBallSkin(int v) { PlayerPrefs.SetInt(K_BallSkin, Mathf.Clamp(v, 0, 3)); Save(); }
 
         public static void Vibrate()
         {

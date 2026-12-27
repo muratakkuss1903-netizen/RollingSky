@@ -23,6 +23,38 @@ namespace RollingSky
         // Şerit konumları ekran-sağ ekseninde (sağ vektörü = Cross(up, forward)).
         // Soldan sağa: -2.2, 0, +2.2 (Unity kamerasında ekran solu +X'e karşılık gelir).
         static readonly float[] LaneOffsets = { -2.2f, 0f, 2.2f };
+
+        // ------------------------------------------------------------------ top kaplamaları (skin)
+        public class SkinDef
+        {
+            public string Name;
+            public string Texture;
+            public Color Tint;
+            public Color[] Rings;
+            public Color Trail;
+        }
+
+        public static readonly SkinDef[] Skins =
+        {
+            new SkinDef { Name = "Gökkuşağı", Texture = "ball_texture", Tint = Color.white,
+                Rings = new[] { new Color(1f, 0f, 0.55f), new Color(0f, 0.95f, 1f), new Color(1f, 0.85f, 0.25f) },
+                Trail = new Color(0.2f, 0.95f, 1f, 0.6f) },
+            new SkinDef { Name = "Ateş", Texture = "fire_texture", Tint = Color.white,
+                Rings = new[] { new Color(1f, 0.25f, 0f), new Color(1f, 0.55f, 0f), new Color(1f, 0.85f, 0.2f) },
+                Trail = new Color(1f, 0.5f, 0.1f, 0.6f) },
+            new SkinDef { Name = "Galaksi", Texture = "galaxy_texture", Tint = Color.white,
+                Rings = new[] { new Color(0.65f, 0.3f, 1f), new Color(0.2f, 0.9f, 1f), new Color(1f, 0.4f, 0.9f) },
+                Trail = new Color(0.65f, 0.4f, 1f, 0.6f) },
+            new SkinDef { Name = "Altın", Texture = "gold_texture", Tint = Color.white,
+                Rings = new[] { new Color(1f, 0.8f, 0.15f), new Color(1f, 0.95f, 0.6f), new Color(1f, 0.6f, 0.05f) },
+                Trail = new Color(1f, 0.82f, 0.25f, 0.65f) },
+        };
+
+        public static int SkinCount { get { return Skins.Length; } }
+        public static string SkinName(int idx) { return Skins[Mathf.Clamp(idx, 0, Skins.Length - 1)].Name; }
+
+        Material _ballMat;
+        Material[] _ringMats;
         const float FallY = -6f;
 
         public float CurrentSpeed { get; private set; } = DefaultStartSpeed;
@@ -47,6 +79,13 @@ namespace RollingSky
         float _distanceTravelled;
         float _headingDeg;
         float _velS;
+        float _steerTimer;
+        float _steerWindow;
+        int _steerSign;
+        int _steerCount;
+        float _maxAbsLat;
+        float _prevLaneChangeTime = -999f;
+        float _swerveLogCooldown;
         TrackGenerator _track;
         int _swipeAxis; // 0=kararsız, 1=yatay (şerit), 2=dikey (zıplama)
         float _velY;
@@ -59,6 +98,10 @@ namespace RollingSky
         bool _pointerIsTouch;
 
         public bool IsDead { get { return _dead; } }
+        /// <summary>Debug/test: bu koşuda en büyük mutlak yanal sapma (m).</summary>
+        public float MaxAbsLateral { get { return _maxAbsLat; } }
+        /// <summary>Debug/test: son şerit değişikliğinden bu yana geçen süre (sn).</summary>
+        public float TimeSinceLaneChange { get { return Time.time - _prevLaneChangeTime; } }
 
         void Awake()
         {
@@ -104,10 +147,12 @@ namespace RollingSky
                 tex.filterMode = FilterMode.Trilinear;
                 mat.mainTexture = tex;
             }
+            _ballMat = mat;
             ball.GetComponent<MeshRenderer>().sharedMaterial = mat;
 
             // Dönüşü belirginleştiren 3 halka (düzleştirilmiş torus yerine ince silindir halkalar)
             Color[] ringColors = { new Color(1f, 0f, 0.55f), new Color(0f, 0.95f, 1f), new Color(1f, 0.85f, 0.25f) };
+            _ringMats = new Material[3];
             for (int i = 0; i < 3; i++)
             {
                 var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -117,8 +162,9 @@ namespace RollingSky
                 Destroy(ring.GetComponent<Collider>());
                 if (i == 1) ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
                 if (i == 2) ring.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                ring.GetComponent<MeshRenderer>().sharedMaterial =
-                    MakeEmissiveMaterial(ringColors[i], 0.55f);
+                var ringMat = MakeEmissiveMaterial(ringColors[i], 0.55f);
+                _ringMats[i] = ringMat;
+                ring.GetComponent<MeshRenderer>().sharedMaterial = ringMat;
             }
         }
 
@@ -336,21 +382,49 @@ namespace RollingSky
             if (_track == null) _track = UnityEngine.Object.FindAnyObjectByType<TrackGenerator>();
             float targetHeading = _headingDeg;
             Vector3 pathPoint = transform.position;
-            if (_track != null) _track.GetPathFrame(_distanceTravelled, out pathPoint, out targetHeading);
+            float lateral = 0f;
+            if (_track != null)
+            {
+                // Topun piste olan en yakın noktaya projeksiyonu (virajlarda kaymayı önler)
+                _track.ProjectOnPath(transform.position, _distanceTravelled, out pathPoint, out targetHeading, out lateral, out float projDist);
+                _distanceTravelled = projDist;
+            }
             _headingDeg = Mathf.MoveTowardsAngle(_headingDeg, targetHeading, 240f * Time.fixedDeltaTime);
             float hr = _headingDeg * Mathf.Deg2Rad;
             Forward = new Vector3(Mathf.Sin(hr), 0f, -Mathf.Cos(hr));
             Vector3 right = Vector3.Cross(Vector3.up, Forward).normalized;
-            float lateral = Vector3.Dot(transform.position - pathPoint, right);
-            _velS = Mathf.Clamp((LaneOffsets[LaneIndex] - lateral) * 12f, -13f, 13f);
-            // Pist kenarı koruması: top kenardan taşmasın (virajlarda savrulmaya karşı)
-            if (lateral > 3.0f) _velS = Mathf.Min(_velS, -8f);
-            else if (lateral < -3.0f) _velS = Mathf.Max(_velS, 8f);
+            float absLat = Mathf.Abs(lateral);
+            if (absLat > _maxAbsLat) _maxAbsLat = absLat;
+
+            // Direksiyon: kuvvet tabanlı (PD) kontrol — top hedef şeride yumuşakça oturur
+            float target = LaneOffsets[LaneIndex];
+            float err = target - lateral;
+            float latVel = Vector3.Dot(_rb.linearVelocity, right);
+            float accel = err * 80f - latVel * 10f;
+            _velS = Mathf.Clamp(latVel + accel * Time.fixedDeltaTime, -14f, 14f);
+
+            // Hızlı sağ-sol (zigzag) algılama: 1 sn içinde 3 kez yön değiştirilirse top savrulur.
+            // Savrulma sırasında direksiyon zayıflar; top kendi hızıyla kenara kayar ve yoldan düşer.
+            if (_steerTimer <= 0f) _steerCount = 0;
+            _steerTimer = Mathf.Max(0f, _steerTimer - Time.fixedDeltaTime);
+            _steerWindow = Mathf.Max(0f, _steerWindow - Time.fixedDeltaTime);
+            bool swerving = _active && _steerWindow > 0f;
+            if (swerving)
+            {
+                if (_swerveLogCooldown <= 0f)
+                {
+                    Debug.LogWarning("[RollingSky] SAVRULMA! zigzag algılandı, maxLat=" + _maxAbsLat);
+                    _swerveLogCooldown = 0.5f;
+                }
+                _velS *= 0.3f; // Direksiyon tutunuşu kaybolur
+                _velS += Mathf.Sign(lateral) * 10f; // Dış kenara savrulma (merkeze değil)
+            }
+            _swerveLogCooldown = Mathf.Max(0f, _swerveLogCooldown - Time.fixedDeltaTime);
 
             if (!_active)
             {
                 CurrentSpeed = Mathf.MoveTowards(CurrentSpeed, 0f, 18f * Time.fixedDeltaTime);
-                _distanceTravelled += CurrentSpeed * Time.fixedDeltaTime;
+                // Mesafe yukarıdaki projeksiyondan güncellenir
                 _velY = (grounded && _velY <= 0f) ? -2f : _velY - Gravity * Time.fixedDeltaTime;
                 _rb.linearVelocity = Forward * CurrentSpeed + right * _velS + Vector3.up * _velY;
                 _rb.MoveRotation(Quaternion.Euler(0f, -_headingDeg, 0f));
@@ -409,13 +483,31 @@ namespace RollingSky
         public void MoveLeft()
         {
             if (_dead || !_active) return;
-            LaneIndex = Mathf.Max(LaneIndex - 1, 0);
+            int next = Mathf.Max(LaneIndex - 1, 0);
+            if (next == LaneIndex) return;
+            LaneIndex = next;
+            RegisterSteer(-1);
         }
 
         public void MoveRight()
         {
             if (_dead || !_active) return;
-            LaneIndex = Mathf.Min(LaneIndex + 1, 2);
+            int next = Mathf.Min(LaneIndex + 1, 2);
+            if (next == LaneIndex) return;
+            LaneIndex = next;
+            RegisterSteer(1);
+        }
+
+        void RegisterSteer(int dir)
+        {
+            _prevLaneChangeTime = Time.time;
+            if (_steerTimer > 0f && _steerSign != 0 && dir != _steerSign)
+            {
+                _steerCount++;
+                if (_steerCount >= 3) _steerWindow = 1.2f; // Zigzag: savrulma başlar
+            }
+            _steerSign = dir;
+            _steerTimer = 0.6f;
         }
 
         /// <summary>Dışarıdan (HUD düğmesi) zıplama isteği; kuyruğa alınır ve yerdeyse uygulanır.</summary>
@@ -423,6 +515,49 @@ namespace RollingSky
         {
             if (_dead || !_active) return;
             _jumpBuffer = JumpBufferTime;
+        }
+
+        /// <summary>Top kaplamasını (skin) uygular: doku, halka renkleri ve iz rengi.</summary>
+        public void SetSkin(int idx)
+        {
+            idx = Mathf.Clamp(idx, 0, Skins.Length - 1);
+            var def = Skins[idx];
+
+            if (_ballMat != null)
+            {
+                var tex = Resources.Load<Texture2D>("Textures/" + def.Texture);
+                if (tex != null)
+                {
+                    tex.wrapMode = TextureWrapMode.Repeat;
+                    tex.anisoLevel = 8;
+                    tex.filterMode = FilterMode.Trilinear;
+                    _ballMat.mainTexture = tex;
+                }
+                _ballMat.color = def.Tint;
+            }
+
+            if (_ringMats != null)
+            {
+                for (int i = 0; i < _ringMats.Length && i < def.Rings.Length; i++)
+                {
+                    if (_ringMats[i] == null) continue;
+                    _ringMats[i].color = def.Rings[i];
+                    _ringMats[i].SetColor("_EmissionColor", def.Rings[i] * 0.55f);
+                }
+            }
+
+            if (_trail != null)
+            {
+                var tmain = _trail.main;
+                tmain.startColor = def.Trail;
+                var rend = _trail.GetComponent<ParticleSystemRenderer>();
+                if (rend != null && rend.material != null)
+                {
+                    rend.material.color = def.Trail;
+                    if (rend.material.HasProperty("_EmissionColor"))
+                        rend.material.SetColor("_EmissionColor", def.Trail * 1.6f);
+                }
+            }
         }
 
         /// <summary>Zorluk: 0=Kolay, 1=Normal, 2=Zor (hız profili).</summary>
@@ -463,6 +598,13 @@ namespace RollingSky
             _distanceTravelled = 0f;
             _headingDeg = 0f;
             _velS = 0f;
+            _steerTimer = 0f;
+            _steerWindow = 0f;
+            _steerSign = 0;
+            _steerCount = 0;
+            _maxAbsLat = 0f;
+            _prevLaneChangeTime = -999f;
+            _swerveLogCooldown = 0f;
             _swipeAxis = 0;
             Forward = new Vector3(0f, 0f, -1f);
             CurrentSpeed = _startSpeed;
